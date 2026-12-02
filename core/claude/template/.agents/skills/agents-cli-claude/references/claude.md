@@ -359,9 +359,10 @@ The project is `GOOGLE_CLOUD_PROJECT`, else the ADC project. The identity needs
 `roles/cloudtrace.agent`, `roles/logging.logWriter` and
 `roles/monitoring.metricWriter`.
 
-Metrics, as `prometheus.googleapis.com/<name>/histogram`: `gen_ai.invoke_agent.duration`,
-`gen_ai.execute_tool.duration`, `gen_ai.invoke_agent.inference_calls`,
-`gen_ai.invoke_agent.tool_calls` and `gen_ai.client.token.usage`.
+Metrics, as `prometheus.googleapis.com/<name>/histogram`: `gen_ai.invoke_workflow.duration`,
+`gen_ai.invoke_agent.duration`, `gen_ai.execute_tool.duration`,
+`gen_ai.invoke_agent.inference_calls`, `gen_ai.invoke_agent.tool_calls` and
+`gen_ai.client.token.usage`.
 
 ### Prompt-response logging
 

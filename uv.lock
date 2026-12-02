@@ -540,7 +540,7 @@ wheels = [
 
 [[package]]
 name = "google-agents-cli-extensions"
-version = "1.16.0"
+version = "1.17.0"
 source = { virtual = "." }
 
 [package.dev-dependencies]

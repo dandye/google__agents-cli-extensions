@@ -20,18 +20,20 @@ Nothing is recorded until setup_cloud_metrics() runs.
 from __future__ import annotations
 
 import logging
+import threading
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
 from openinference.semconv.trace import SpanAttributes
+from opentelemetry.context import Context
 from opentelemetry.metrics import Histogram, MeterProvider
 from opentelemetry.sdk.metrics.export import (
     MetricExporter,
     MetricExportResult,
     MetricReader,
 )
-from opentelemetry.sdk.trace import ReadableSpan, SpanProcessor
+from opentelemetry.sdk.trace import ReadableSpan, Span, SpanProcessor
 from opentelemetry.trace import StatusCode
 
 from app.app_utils.telemetry import config
@@ -71,35 +73,90 @@ def setup_cloud_metrics(credentials: Any, resource: Any) -> MetricReader | None:
 
 
 class MetricsProcessor(SpanProcessor):
-    """Records agent and tool call durations from their spans."""
+    """Records workflow, agent and tool call durations from their spans."""
+
+    def __init__(self) -> None:
+        """Initializes the instance."""
+        self._lock = threading.Lock()
+        self._workflow_spans: dict[int, int] = {}
+
+    def on_start(self, span: Span, parent_context: Context | None = None) -> None:
+        """Tracks the first AGENT span per trace as the turn's workflow span."""
+        attributes = span.attributes or {}
+        if attributes.get(SpanAttributes.OPENINFERENCE_SPAN_KIND) != "AGENT":
+            return
+        span_context = span.get_span_context()
+        with self._lock:
+            self._workflow_spans.setdefault(span_context.trace_id, span_context.span_id)
 
     def on_end(self, span: ReadableSpan) -> None:
-        instruments = _instruments
         attributes = span.attributes or {}
         kind = attributes.get(SpanAttributes.OPENINFERENCE_SPAN_KIND)
-        if instruments is None or kind not in ("AGENT", "TOOL"):
+        if kind not in ("AGENT", "TOOL"):
+            return
+        is_workflow = self._pop_workflow(span)
+        if _instruments is None:
             return
         try:
-            point: dict[str, Any] = {
-                "gen_ai.agent.name": attributes.get("gen_ai.agent.name")
+            agent = str(
+                attributes.get("gen_ai.agent.name")
                 or attributes.get(SpanAttributes.AGENT_NAME)
-                or config.agent_name(),
-            }
-            if span.status.status_code == StatusCode.ERROR:
-                point["error.type"] = _error_type(span)
+                or config.agent_name()
+            )
+            error = (
+                _error_type(span)
+                if span.status.status_code == StatusCode.ERROR
+                else None
+            )
             seconds = ((span.end_time or 0) - (span.start_time or 0)) / 1e9
             if kind == "AGENT":
-                point["gen_ai.operation.name"] = "invoke_agent"
-                instruments.agent_duration.record(seconds, point)
+                _record_agent_duration(_instruments, seconds, agent, error, is_workflow)
             else:
-                point["gen_ai.operation.name"] = "execute_tool"
-                point["gen_ai.tool.name"] = str(
-                    attributes.get("gen_ai.tool.name")
-                    or attributes.get(SpanAttributes.TOOL_NAME, "")
-                )
-                instruments.tool_duration.record(seconds, point)
+                point: dict[str, str] = {
+                    "gen_ai.agent.name": agent,
+                    "gen_ai.operation.name": "execute_tool",
+                    "gen_ai.tool.name": str(
+                        attributes.get("gen_ai.tool.name")
+                        or attributes.get(SpanAttributes.TOOL_NAME, "")
+                    ),
+                }
+                if error is not None:
+                    point["error.type"] = error
+                _instruments.tool_duration.record(seconds, point)
         except Exception as e:  # metrics must never fail a turn
             _warn_metrics_failure(e)
+
+    def _pop_workflow(self, span: ReadableSpan) -> bool:
+        span_context = span.get_span_context()
+        with self._lock:
+            if self._workflow_spans.get(span_context.trace_id) == span_context.span_id:
+                del self._workflow_spans[span_context.trace_id]
+                return True
+        return False
+
+
+def _record_agent_duration(
+    instruments: _Instruments,
+    seconds: float,
+    agent: str,
+    error: str | None,
+    is_workflow: bool,
+) -> None:
+    point: dict[str, str] = {
+        "gen_ai.agent.name": agent,
+        "gen_ai.operation.name": "invoke_agent",
+    }
+    if error is not None:
+        point["error.type"] = error
+    instruments.agent_duration.record(seconds, point)
+    if is_workflow:
+        workflow: dict[str, str] = {
+            "gen_ai.operation.name": "invoke_workflow",
+            "gen_ai.workflow.name": agent,
+        }
+        if error is not None:
+            workflow["error.type"] = error
+        instruments.workflow_duration.record(seconds, workflow)
 
 
 def record_call_counts(counts: Iterable[tuple[str, int, int]]) -> None:
@@ -202,6 +259,7 @@ class _RequestDrivenReader(MetricReader):
 
 @dataclass(frozen=True)
 class _Instruments:
+    workflow_duration: Histogram
     agent_duration: Histogram
     tool_duration: Histogram
     inference_calls: Histogram
@@ -210,12 +268,19 @@ class _Instruments:
 
 
 _CALL_COUNT_BUCKETS = [0, 1, 2, 3, 4, 5, 6, 8, 12, 16, 24, 32, 64, 128, 256, 512]
+_WORKFLOW_DURATION_BUCKETS = (1, 5, 10, 30, 60, 120, 300, 600, 1800, 3600, 7200)
 
 
 def _create_instruments(meter_provider: MeterProvider) -> _Instruments:
     # Same meter name as ADK, so existing dashboards pick these up.
     meter = meter_provider.get_meter("gcp.vertex.agent")
     return _Instruments(
+        workflow_duration=meter.create_histogram(
+            "gen_ai.invoke_workflow.duration",
+            unit="s",
+            description="Duration of workflow invocations.",
+            explicit_bucket_boundaries_advisory=_WORKFLOW_DURATION_BUCKETS,
+        ),
         agent_duration=meter.create_histogram(
             "gen_ai.invoke_agent.duration",
             unit="s",

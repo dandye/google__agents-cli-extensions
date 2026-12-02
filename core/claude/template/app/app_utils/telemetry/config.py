@@ -65,9 +65,16 @@ def build_resource(project_id: str) -> Any:
     """Build the Resource; OTEL_* env vars, then GCP detection, override defaults."""
     from opentelemetry.sdk.resources import OTELResourceDetector, Resource
 
+    # On Agent Runtime, Cloud Monitoring's Overview dashboard filters OTel
+    # metrics by resource.labels.job == engine_id (mapped from service.name).
+    otel_service = (
+        os.environ.get("OTEL_SERVICE_NAME")
+        or os.environ.get("GOOGLE_CLOUD_AGENT_ENGINE_ID")
+        or service_name()
+    )
     resource = Resource.create(
         {
-            "service.name": service_name(),
+            "service.name": otel_service,
             "service.version": os.environ.get("COMMIT_SHA", "dev"),
             "service.instance.id": f"{uuid.uuid4().hex}-{os.getpid()}",
             # The Telemetry API rejects spans whose resource lacks gcp.project_id.

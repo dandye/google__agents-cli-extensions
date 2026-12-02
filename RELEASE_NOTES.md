@@ -1,5 +1,12 @@
 # Release notes
 
+## [1.17.0] - 2026-12-02
+
+- Claude: Export `gen_ai.invoke_workflow.duration` for top-level turns and set
+  OTel `service.name` to the Agent Engine ID when `OTEL_SERVICE_NAME` is unset,
+  so the Agent Engine Overview dashboard's workflow latency, workflow QPS, P95
+  latency, and other OTel metric charts populate out of the box.
+
 ## [1.16.0] - 2026-11-24
 
 - Claude: Add `agent_platform_sessions` as a `--session-type` option alongside

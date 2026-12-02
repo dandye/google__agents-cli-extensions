@@ -279,6 +279,28 @@ def test_on_agent_runtime_spans_name_the_engine(
     assert resource["gcp.project_id"] == "137"
 
 
+@pytest.mark.parametrize(
+    ("env", "expected"),
+    [
+        ({}, "123"),
+        ({"OTEL_SERVICE_NAME": "weather-agent"}, "weather-agent"),
+    ],
+)
+def test_on_agent_runtime_metrics_name_the_engine(
+    setup, cloud, monkeypatch, env, expected
+):
+    """The Agent Engine dashboard filters OTel metrics by job == engine_id."""
+    monkeypatch.setenv("GOOGLE_CLOUD_AGENT_ENGINE_ID", "123")
+    monkeypatch.setenv("K_SERVICE", "reasoning-engine-123")
+    for var, value in env.items():
+        monkeypatch.setenv(var, value)
+    setup()
+
+    metrics.record_call_counts([("weather_agent", 1, 0)])
+    [resource_metrics] = cloud.flush_metrics().batches[-1].resource_metrics
+    assert resource_metrics.resource.attributes["service.name"] == expected
+
+
 def test_with_a_client_certificate_spans_go_over_mtls(setup, monkeypatch):
     """Agent Identity tokens are bound to its certificate: only mTLS takes them."""
     monkeypatch.setenv("GOOGLE_API_USE_CLIENT_CERTIFICATE", "true")
@@ -827,6 +849,25 @@ def test_a_turn_records_adk_metrics(setup, cloud, monkeypatch):
     _count_calls(_messages())
 
     exported = cloud.flush_metrics()
+    [(attributes, workflow)] = exported.points("gen_ai.invoke_workflow.duration")
+    assert attributes == {
+        "gen_ai.workflow.name": "weather_agent",
+        "gen_ai.operation.name": "invoke_workflow",
+    }
+    assert workflow.count == 1
+    assert list(workflow.explicit_bounds) == [
+        1,
+        5,
+        10,
+        30,
+        60,
+        120,
+        300,
+        600,
+        1800,
+        3600,
+        7200,
+    ]
     [(attributes, turn)] = exported.points("gen_ai.invoke_agent.duration")
     assert attributes == {
         "gen_ai.agent.name": "weather_agent",
@@ -853,6 +894,33 @@ def test_a_turn_records_adk_metrics(setup, cloud, monkeypatch):
     assert endpoint == "https://telemetry.googleapis.com/v1/metrics"
 
 
+def test_subagent_spans_do_not_record_workflow_duration(setup, cloud, monkeypatch):
+    monkeypatch.setattr(settings, "AGENT_NAME", "weather_agent")
+    _, provider = setup()
+    tracer = OITracer(provider.get_tracer(__name__), config=traces._trace_config())
+    with tracer.start_as_current_span(
+        "turn", openinference_span_kind=OpenInferenceSpanKindValues.AGENT
+    ):
+        tracer.start_span(
+            "subagent",
+            openinference_span_kind=OpenInferenceSpanKindValues.AGENT,
+            attributes={"agent.name": "researcher"},
+        ).end()
+
+    exported = cloud.flush_metrics()
+    agents = {
+        attrs["gen_ai.agent.name"]
+        for attrs, _ in exported.points("gen_ai.invoke_agent.duration")
+    }
+    assert agents == {"weather_agent", "researcher"}
+    [(attributes, workflow)] = exported.points("gen_ai.invoke_workflow.duration")
+    assert attributes == {
+        "gen_ai.workflow.name": "weather_agent",
+        "gen_ai.operation.name": "invoke_workflow",
+    }
+    assert workflow.count == 1
+
+
 def test_a_failed_turn_records_its_error_type(setup, cloud):
     _, provider = setup()
     tracer = OITracer(provider.get_tracer(__name__), config=traces._trace_config())
@@ -863,9 +931,12 @@ def test_a_failed_turn_records_its_error_type(setup, cloud):
     span.set_status(trace.Status(trace.StatusCode.ERROR))
     span.end()
 
-    [(attributes, _)] = cloud.flush_metrics().points("gen_ai.invoke_agent.duration")
+    exported = cloud.flush_metrics()
+    [(attributes, _)] = exported.points("gen_ai.invoke_agent.duration")
     # The class name, not the span's module-qualified one.
     assert attributes["error.type"] == "_ModelUnavailableError"
+    [(workflow_attrs, _)] = exported.points("gen_ai.invoke_workflow.duration")
+    assert workflow_attrs["error.type"] == "_ModelUnavailableError"
 
 
 class _ModelUnavailableError(Exception):
