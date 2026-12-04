@@ -23,6 +23,7 @@ An extension overrides or adds `agents-cli` commands, so the agent development l
 | Extension | What it does | Status |
 |-----------|--------------|--------|
 | [Claude](core/claude/README.md) | Run Claude Agent SDK agents through the `agents-cli` lifecycle. | Experimental |
+| [Goose](core/goose/README.md) | Run Goose (`aaif-goose/goose`) agents through the `agents-cli` lifecycle. | Experimental |
 | [LangChain](core/langchain/README.md) | Run LangChain agents, LangGraph graphs, and Deep Agents through the `agents-cli` lifecycle. | Experimental |
 
 ## Prerequisites

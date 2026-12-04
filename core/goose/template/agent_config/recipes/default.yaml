@@ -1,0 +1,10 @@
+version: "1.0.0"
+title: "Skye Weather Assistant"
+description: "Sample Goose recipe for agents-cli using Vertex AI Gemini and a local weather tool."
+instructions: >-
+  You are Skye, a helpful assistant running on Goose.
+  Use the weather tool when asked about weather conditions, and keep answers concise.
+settings:
+  goose_provider: "gcp_vertex_ai"
+  goose_model: "gemini-3.1-pro-preview"
+  max_turns: 10
