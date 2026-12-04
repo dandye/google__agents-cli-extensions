@@ -1,0 +1,27 @@
+.venv/
+.git/
+**/__pycache__/
+.ruff_cache/
+.pytest_cache/
+.env
+artifacts/
+.agents-cli-original/
+.python-version
+# Your coding assistant's Goose and agent files; the served agent's live in agent_config/.
+/.goose
+/.agents
+/AGENTS.md
+# Secrets and deployment state: pass secrets with `agents-cli deploy --secrets`.
+**/.env
+**/.env.*
+!.env.example
+**/*.pem
+**/*-key.json
+**/*credentials*.json
+**/service-account*.json
+**/.terraform/
+**/*.tfstate
+**/*.tfstate.*
+# Not needed at runtime.
+.github/
+tests/
